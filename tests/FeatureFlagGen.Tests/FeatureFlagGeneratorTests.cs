@@ -208,4 +208,53 @@ public class FeatureFlagGeneratorTests
         Assert.Contains("public const string DarkMode = \"DarkMode\"", constants);
         Assert.Contains("public const string NewCheckout = \"NewCheckout\"", constants);
     }
+
+    [Fact]
+    public void Generator_MultipleConfigFiles_DoesNotCrash()
+    {
+        var config1 = """{ "FeatureManagement": { "FlagA": true } }""";
+        var config2 = """{ "FeatureManagement": { "FlagB": true } }""";
+
+        var sources = TestHelper.GetGeneratedSources(
+            ("appsettings.json", config1),
+            ("appsettings.Development.json", config2));
+
+        Assert.Equal(5, sources.Count);
+        var iface = sources["IFeatureFlags.g.cs"];
+        Assert.Contains("IsFlagAEnabled", iface);
+        Assert.Contains("IsFlagBEnabled", iface);
+    }
+
+    [Fact]
+    public void Generator_MultipleConfigFiles_DuplicateFlag_ReportsDiagnostic()
+    {
+        var config1 = """{ "FeatureManagement": { "DarkMode": true } }""";
+        var config2 = """{ "FeatureManagement": { "DarkMode": false } }""";
+
+        var diagnostics = TestHelper.GetDiagnostics(
+            ("appsettings.json", config1),
+            ("appsettings.Development.json", config2));
+
+        Assert.Contains(diagnostics, d => d.Id == "FFG003");
+    }
+
+    [Fact]
+    public void Generator_HyphenatedFlagName_GeneratesValidIdentifier()
+    {
+        var json = """{ "FeatureManagement": { "dark-mode": true } }""";
+
+        var sources = TestHelper.GetGeneratedSources(("appsettings.json", json));
+        var iface = sources["IFeatureFlags.g.cs"];
+
+        Assert.Contains("bool IsDarkModeEnabled { get; }", iface);
+    }
+
+    [Fact]
+    public void Generator_GroupProperty_IsCached()
+    {
+        var sources = TestHelper.GetGeneratedSources(("appsettings.json", GroupedConfig));
+        var impl = sources["FeatureFlags.g.cs"];
+
+        Assert.Contains("??=", impl);
+    }
 }

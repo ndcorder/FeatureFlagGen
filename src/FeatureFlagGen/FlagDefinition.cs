@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text;
 
 namespace FeatureFlagGen;
 
@@ -18,14 +19,62 @@ internal sealed class FlagDefinition
 
     /// <summary>
     /// The property name used in generated code (e.g., "Is{Name}Enabled").
+    /// Sanitized to be a valid C# identifier.
     /// </summary>
-    public string PropertyName => $"Is{Name}Enabled";
+    public string PropertyName => $"Is{SanitizeIdentifier(Name)}Enabled";
 
     /// <summary>
     /// The original string key used with IFeatureManager.
     /// For grouped flags this is "Group.Name", for flat flags just "Name".
     /// </summary>
     public string FeatureKey => Group is not null ? $"{Group}.{Name}" : Name;
+
+    /// <summary>
+    /// Sanitizes a string to be a valid C# identifier part.
+    /// Converts "dark-mode" → "DarkMode", "new checkout" → "NewCheckout",
+    /// strips invalid characters, and ensures PascalCase.
+    /// </summary>
+    internal static string SanitizeIdentifier(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return "_";
+
+        var sb = new StringBuilder(name.Length);
+        bool capitalizeNext = true;
+
+        for (int i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+
+            if (c == '-' || c == '_' || c == ' ' || c == '.')
+            {
+                // Separator: skip character but capitalize the next one
+                capitalizeNext = true;
+                continue;
+            }
+
+            if (sb.Length == 0 && char.IsDigit(c))
+            {
+                // Leading digit: prefix with underscore
+                sb.Append('_');
+            }
+
+            if (!char.IsLetterOrDigit(c))
+                continue;
+
+            if (capitalizeNext)
+            {
+                sb.Append(char.ToUpperInvariant(c));
+                capitalizeNext = false;
+            }
+            else
+            {
+                sb.Append(c);
+            }
+        }
+
+        return sb.Length == 0 ? "_" : sb.ToString();
+    }
 }
 
 /// <summary>

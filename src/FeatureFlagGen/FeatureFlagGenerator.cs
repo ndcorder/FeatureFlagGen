@@ -26,10 +26,14 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator
         // Parse each config file into a flag model
         var flagModels = configFiles.Select(static (file, ct) => ParseConfigFile(file, ct));
 
-        // Generate source code
-        context.RegisterSourceOutput(flagModels, static (ctx, result) =>
+        // Collect all parsed results and merge them before emitting,
+        // so multiple config files don't produce duplicate hint names.
+        var collected = flagModels.Collect();
+
+        context.RegisterSourceOutput(collected, static (ctx, results) =>
         {
-            if (result.Diagnostics.Length > 0)
+            // Report diagnostics from all files
+            foreach (var result in results)
             {
                 foreach (var diagnostic in result.Diagnostics)
                 {
@@ -37,13 +41,13 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator
                 }
             }
 
-            if (result.ParseResult is null || result.ParseResult.IsEmpty)
+            // Merge all parse results into one
+            var merged = MergeResults(results);
+            if (merged is null || merged.IsEmpty)
                 return;
 
-            var parseResult = result.ParseResult;
-
             // Validate for duplicates
-            var duplicates = FindDuplicateFlags(parseResult);
+            var duplicates = FindDuplicateFlags(merged);
             foreach (var dup in duplicates)
             {
                 ctx.ReportDiagnostic(Diagnostic.Create(
@@ -57,19 +61,19 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator
 
             // Emit all generated source files
             ctx.AddSource("IFeatureFlags.g.cs",
-                SourceText.From(CodeEmitter.EmitInterface(parseResult), System.Text.Encoding.UTF8));
+                SourceText.From(CodeEmitter.EmitInterface(merged), System.Text.Encoding.UTF8));
 
             ctx.AddSource("FeatureFlags.g.cs",
-                SourceText.From(CodeEmitter.EmitImplementation(parseResult), System.Text.Encoding.UTF8));
+                SourceText.From(CodeEmitter.EmitImplementation(merged), System.Text.Encoding.UTF8));
 
             ctx.AddSource("FeatureFlagExtensions.g.cs",
-                SourceText.From(CodeEmitter.EmitExtensions(parseResult), System.Text.Encoding.UTF8));
+                SourceText.From(CodeEmitter.EmitExtensions(merged), System.Text.Encoding.UTF8));
 
             ctx.AddSource("FeatureFlagServiceCollectionExtensions.g.cs",
                 SourceText.From(CodeEmitter.EmitDiRegistration(), System.Text.Encoding.UTF8));
 
             ctx.AddSource("FeatureFlagNames.g.cs",
-                SourceText.From(CodeEmitter.EmitConstants(parseResult), System.Text.Encoding.UTF8));
+                SourceText.From(CodeEmitter.EmitConstants(merged), System.Text.Encoding.UTF8));
         });
     }
 
@@ -119,6 +123,51 @@ public sealed class FeatureFlagGenerator : IIncrementalGenerator
                 ImmutableArray.Create(
                     Diagnostic.Create(Diagnostics.InvalidJson, Location.None, fileName, ex.Message)));
         }
+    }
+
+    /// <summary>
+    /// Merges multiple parse results (from multiple config files) into a single result.
+    /// Later files' flags are merged with earlier files; duplicates are detected downstream.
+    /// </summary>
+    private static FlagParseResult? MergeResults(ImmutableArray<GeneratorResult> results)
+    {
+        var flatFlags = new List<FlagDefinition>();
+        var groups = new Dictionary<string, List<FlagDefinition>>(StringComparer.OrdinalIgnoreCase);
+        bool hasAny = false;
+
+        foreach (var result in results)
+        {
+            if (result.ParseResult is null)
+                continue;
+
+            hasAny = true;
+
+            foreach (var flag in result.ParseResult.FlatFlags)
+            {
+                flatFlags.Add(flag);
+            }
+
+            foreach (var group in result.ParseResult.Groups)
+            {
+                if (!groups.TryGetValue(group.Name, out var existingFlags))
+                {
+                    existingFlags = new List<FlagDefinition>();
+                    groups[group.Name] = existingFlags;
+                }
+                existingFlags.AddRange(group.Flags);
+            }
+        }
+
+        if (!hasAny)
+            return null;
+
+        var mergedGroups = new List<FlagGroup>();
+        foreach (var kvp in groups)
+        {
+            mergedGroups.Add(new FlagGroup(kvp.Key, kvp.Value));
+        }
+
+        return new FlagParseResult(flatFlags, mergedGroups);
     }
 
     private static List<string> FindDuplicateFlags(FlagParseResult result)

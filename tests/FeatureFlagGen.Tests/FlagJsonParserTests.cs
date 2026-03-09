@@ -198,4 +198,23 @@ public class FlagJsonParserTests
         Assert.Single(result.Groups);
         Assert.Equal(2, result.Groups[0].Flags.Count);
     }
+
+    [Theory]
+    [InlineData("DarkMode", "IsDarkModeEnabled")]
+    [InlineData("dark-mode", "IsDarkModeEnabled")]
+    [InlineData("dark_mode", "IsDarkModeEnabled")]
+    [InlineData("dark mode", "IsDarkModeEnabled")]
+    [InlineData("123flag", "Is_123flagEnabled")]
+    [InlineData("flag.name", "IsFlagNameEnabled")]
+    public void FlagDefinition_PropertyName_SanitizesIdentifiers(string name, string expected)
+    {
+        var flag = new FlagDefinition(name);
+        Assert.Equal(expected, flag.PropertyName);
+    }
+
+    [Fact]
+    public void SanitizeIdentifier_EmptyString_ReturnsUnderscore()
+    {
+        Assert.Equal("_", FlagDefinition.SanitizeIdentifier(""));
+    }
 }

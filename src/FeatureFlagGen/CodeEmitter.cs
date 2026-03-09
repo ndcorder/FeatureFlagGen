@@ -11,6 +11,11 @@ internal static class CodeEmitter
     private const string GeneratedAttribute =
         "[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"FeatureFlagGen\", \"1.0.0\")]";
 
+    private static string Safe(string name) => FlagDefinition.SanitizeIdentifier(name);
+
+    private static string CamelCase(string pascalName) =>
+        $"{char.ToLowerInvariant(pascalName[0])}{pascalName.Substring(1)}";
+
     /// <summary>
     /// Generates the IFeatureFlags interface.
     /// </summary>
@@ -31,12 +36,13 @@ internal static class CodeEmitter
             sb.AppendLine($"    bool {flag.PropertyName} {{ get; }}");
         }
 
-        foreach (var group in result.Groups)
+        for (int i = 0; i < result.Groups.Count; i++)
         {
-            if (result.FlatFlags.Count > 0 || result.Groups.IndexOf(group) > 0)
+            var g = Safe(result.Groups[i].Name);
+            if (result.FlatFlags.Count > 0 || i > 0)
                 sb.AppendLine();
 
-            sb.AppendLine($"    I{group.Name}Flags {group.Name} {{ get; }}");
+            sb.AppendLine($"    I{g}Flags {g} {{ get; }}");
         }
 
         sb.AppendLine("}");
@@ -44,9 +50,10 @@ internal static class CodeEmitter
         // Emit group interfaces
         foreach (var group in result.Groups)
         {
+            var g = Safe(group.Name);
             sb.AppendLine();
             sb.AppendLine(GeneratedAttribute);
-            sb.AppendLine($"public interface I{group.Name}Flags");
+            sb.AppendLine($"public interface I{g}Flags");
             sb.AppendLine("{");
 
             foreach (var flag in group.Flags)
@@ -88,11 +95,14 @@ internal static class CodeEmitter
             sb.AppendLine($"    public bool {flag.PropertyName} => _featureManager.IsEnabledAsync(\"{flag.FeatureKey}\").GetAwaiter().GetResult();");
         }
 
-        // Group properties
+        // Group properties (cached to avoid allocation on every access)
         foreach (var group in result.Groups)
         {
+            var g = Safe(group.Name);
+            var field = CamelCase(g);
             sb.AppendLine();
-            sb.AppendLine($"    public I{group.Name}Flags {group.Name} => new {group.Name}FlagsImpl(_featureManager);");
+            sb.AppendLine($"    private {g}FlagsImpl? _{field};");
+            sb.AppendLine($"    public I{g}Flags {g} => _{field} ??= new {g}FlagsImpl(_featureManager);");
         }
 
         sb.AppendLine("}");
@@ -100,13 +110,14 @@ internal static class CodeEmitter
         // Emit group implementation classes
         foreach (var group in result.Groups)
         {
+            var g = Safe(group.Name);
             sb.AppendLine();
             sb.AppendLine(GeneratedAttribute);
-            sb.AppendLine($"internal sealed class {group.Name}FlagsImpl : I{group.Name}Flags");
+            sb.AppendLine($"internal sealed class {g}FlagsImpl : I{g}Flags");
             sb.AppendLine("{");
             sb.AppendLine("    private readonly Microsoft.FeatureManagement.IFeatureManager _featureManager;");
             sb.AppendLine();
-            sb.AppendLine($"    public {group.Name}FlagsImpl(Microsoft.FeatureManagement.IFeatureManager featureManager)");
+            sb.AppendLine($"    public {g}FlagsImpl(Microsoft.FeatureManagement.IFeatureManager featureManager)");
             sb.AppendLine("    {");
             sb.AppendLine("        _featureManager = featureManager;");
             sb.AppendLine("    }");
@@ -191,19 +202,20 @@ internal static class CodeEmitter
 
         foreach (var flag in result.FlatFlags)
         {
-            sb.AppendLine($"    public const string {flag.Name} = \"{flag.FeatureKey}\";");
+            sb.AppendLine($"    public const string {Safe(flag.Name)} = \"{flag.FeatureKey}\";");
         }
 
-        foreach (var group in result.Groups)
+        for (int i = 0; i < result.Groups.Count; i++)
         {
-            if (result.FlatFlags.Count > 0 || result.Groups.IndexOf(group) > 0)
+            var group = result.Groups[i];
+            if (result.FlatFlags.Count > 0 || i > 0)
                 sb.AppendLine();
 
-            sb.AppendLine($"    public static class {group.Name}");
+            sb.AppendLine($"    public static class {Safe(group.Name)}");
             sb.AppendLine("    {");
             foreach (var flag in group.Flags)
             {
-                sb.AppendLine($"        public const string {flag.Name} = \"{flag.FeatureKey}\";");
+                sb.AppendLine($"        public const string {Safe(flag.Name)} = \"{flag.FeatureKey}\";");
             }
             sb.AppendLine("    }");
         }
